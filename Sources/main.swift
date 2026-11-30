@@ -20,6 +20,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     var onboardingUUStart = 0
     var onboardingAdjustedStart = 0
     var onboardingConfirmedAt: TimeInterval?
+    var hideMenuBarIconMenuItem: NSMenuItem?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.accessory)
@@ -34,8 +35,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         settings = LightSlideSettings(values: defaults.dictionaryRepresentation())
         settings.save(to: defaults)
         applySettings()
+        hideMenuBarIconMenuItem = item("在菜单栏中隐藏图标", action: #selector(toggleMenuBarIcon))
         status = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
         status.button?.target = self; status.button?.action = #selector(statusClicked)
+        status.menu = NSMenu(); status.menu?.autoenablesItems = false
+        status.menu?.addItem(hideMenuBarIconMenuItem!)
+        status.menu?.addItem(.separator())
+        status.menu?.addItem(item("退出 UU 轻滑", action: #selector(quit)))
         status.button?.font = .monospacedDigitSystemFont(ofSize: 12, weight: .medium)
         let icon = NSImage(systemSymbolName: "arrow.up.and.down", accessibilityDescription: "UU 轻滑")
         icon?.size = NSSize(width: 15, height: 17); icon?.isTemplate = true
@@ -51,6 +57,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         panel.more.target = self; panel.more.action = #selector(showMore)
         panel.resized = { [weak self] size in self?.popover.contentSize = size }
         popover.contentViewController = panel; popover.behavior = .transient
+        applyMenuBarIconVisibility()
+        NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+            guard let self, event.modifierFlags.contains([.command, .shift]),
+                  event.charactersIgnoringModifiers?.lowercased() == "l" else { return event }
+            self.restoreMenuBarIcon()
+            return nil
+        }
         // Existing explicit login choices are not changed by this UI migration.
         if !defaults.bool(forKey: "loginConfigured") {
             do { try SMAppService.mainApp.register(); defaults.set(true, forKey: "loginConfigured") }
@@ -81,6 +94,27 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         refresh()
         popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
         popover.contentViewController?.view.window?.makeKey()
+    }
+
+    @objc func toggleMenuBarIcon() {
+        settings.menuBarIconVisible = !settings.menuBarIconVisible
+        applyMenuBarIconVisibility()
+        settings.save(to: defaults)
+        if settings.menuBarIconVisible { DispatchQueue.main.async { [weak self] in self?.showPopover() } }
+    }
+
+    @objc func restoreMenuBarIcon() {
+        guard !settings.menuBarIconVisible else { return }
+        settings.menuBarIconVisible = true
+        applyMenuBarIconVisibility()
+        settings.save(to: defaults)
+        DispatchQueue.main.async { [weak self] in self?.showPopover() }
+    }
+
+    private func applyMenuBarIconVisibility() {
+        status.isVisible = settings.menuBarIconVisible
+        hideMenuBarIconMenuItem?.title = settings.menuBarIconVisible ? "在菜单栏中隐藏图标" : "在菜单栏中显示图标"
+        if !settings.menuBarIconVisible { popover.performClose(nil) }
     }
 
     func refresh() {
@@ -176,6 +210,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     @objc func showMore() {
         let menu = NSMenu(); menu.autoenablesItems = false
         menu.addItem(item("登录 Mac 时自动启动", action: #selector(loginChanged), checked: SMAppService.mainApp.status == .enabled))
+        menu.addItem(item(settings.menuBarIconVisible ? "在菜单栏中隐藏图标" : "在菜单栏中显示图标",
+                          action: #selector(toggleMenuBarIcon)))
         let advanced = NSMenu()
         advanced.addItem(item("自动识别 UU", action: #selector(useAutomatic), checked: settings.mode == .automatic))
         advanced.addItem(item("兼容模式（也影响本机）", action: #selector(useCompatibility), checked: settings.mode == .all))
